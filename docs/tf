@@ -1,0 +1,1275 @@
+% TabPFN-4 scaling and model design | 17 December 2026
+% Self-contained. Run pdflatex twice or use latexmk -pdf.
+% The figures are drawn in TeX. References and data are included below.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[letterpaper,left=1.03in,right=1.03in,top=0.98in,bottom=1.00in,
+  headheight=15pt,headsep=18pt,footskip=31pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{fancyhdr,titlesec}
+\usepackage{hyperref}
+\definecolor{ink}{HTML}{172E40}
+\definecolor{teal}{HTML}{006C62}
+\definecolor{quiet}{HTML}{425B69}
+\definecolor{rust}{HTML}{AD4F24}
+\definecolor{hair}{HTML}{C6D5D8}
+\definecolor{tint}{HTML}{ECF5F2}
+\hypersetup{colorlinks=true,linkcolor=teal,citecolor=teal,urlcolor=teal,
+  pdftitle={Where TabPFN-4 saves computation},
+  pdfsubject={A reconstruction of inference scaling and a pretraining plan},
+  pdfauthor={},bookmarksnumbered=true}
+\urlstyle{same}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1pt minus 1pt}
+\setlength{\emergencystretch}{1.4em}
+\setlength{\abovedisplayskip}{6pt}
+\setlength{\belowdisplayskip}{6pt}
+\renewcommand{\arraystretch}{1.17}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\headrulewidth}{0.35pt}
+\renewcommand{\footrulewidth}{0pt}
+\newcommand{\partlabel}{Inference scaling}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\textcolor{quiet}{Tabular foundation models}}
+\fancyhead[R]{\small\sffamily\textcolor{teal}{\partlabel}}
+\fancyfoot[L]{\footnotesize\sffamily\textcolor{quiet}{TabPFN-4\quad/\quad Research note\qquad 17 December 2026}}
+\fancyfoot[R]{\small\sffamily\textcolor{ink}{\thepage}}
+\titleformat{\section}{\sffamily\bfseries\fontsize{19}{22}\selectfont\color{ink}}{\color{teal}\thesection}{.65em}{}
+\titleformat{\subsection}{\sffamily\bfseries\fontsize{13}{15.5}\selectfont\color{ink}}{}{0em}{}
+\titlespacing*{\section}{0pt}{0pt}{8pt}
+\titlespacing*{\subsection}{0pt}{10pt}{1pt}
+\setcounter{secnumdepth}{1}
+\newcommand{\note}[1]{\par{\small\color{quiet}#1\par}}
+\newcommand{\lead}[1]{\textbf{\textcolor{teal}{#1}}}
+\newcommand{\tabtitle}[1]{\par\smallskip{\sffamily\small\bfseries\color{quiet}#1\par}\vspace{-3pt}}
+\newenvironment{data}[1]{\par\begingroup\small\noindent
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}#1@{}}\toprule}
+  {\bottomrule\end{tabular*}\par\endgroup}
+\newcommand{\att}{\operatorname{Att}}
+\newcommand{\sm}{\operatorname{softmax}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\tm}{\times}
+\newcommand{\pagenav}[2]{\hyperref[#1]{#2\enspace\pageref*{#1}}}
+\newcommand{\chapterpage}[1]{\clearpage\renewcommand{\partlabel}{#1}}
+\begin{document}
+\color{ink}
+\pdfbookmark[1]{The hypothesis}{hypothesis}
+{\sffamily\bfseries\fontsize{27}{31}\selectfont Where TabPFN-4 saves computation\par}
+{\large\itshape What the timing data imply for our next tabular foundation model\par}
+\vspace{4pt}
+
+\lead{Hypothesis.} TabPFN-4 saves most of its time on large tables by reducing
+the work required for labeled rows to exchange information. The model could
+still consult individual examples when making a prediction. This distinction matters when a single rare
+match carries more information than an average over thousands of rows.
+
+The timing and hardware evidence strongly support the first claim. The
+second is a hypothesis about how v4 could preserve quality. Prior Labs
+reports subquadratic scaling and leaves the mechanism undisclosed~\cite{preview,release}. We can establish how much conventional
+dense computation is feasible, then test which cheaper designs preserve
+predictive quality.
+
+% Timing figure. The horizontal coordinate is log2(N/4096).
+% The vertical coordinate is log10(seconds per estimator).
+\begin{center}
+\begin{tikzpicture}[x=.965cm,y=.87cm, every node/.style={font=\footnotesize\sffamily}]
+  \node[anchor=west,text=quiet] at (-.55,5.10) {Seconds per estimator};
+  \foreach \s/\t in {-1/0.1,0/1,1/10,2/100,3/{1,000},4/{10,000}}{
+    \draw[hair,thin] (0,\s)--(11.30,\s);
+    \node[anchor=east,text=quiet] at (-.07,\s){\t};
+  }
+  \foreach \i/\lab in {0/4k,2/16k,4/66k,6/262k,8/1.05M,10/4.19M,11.2535/10M}{
+    \node[anchor=north,text=quiet] at (\i,-1.10){\lab};}
+  \draw[rust,line width=1.2pt] plot[mark=*,mark size=1.55pt] coordinates
+    {(0,-.34679)(1,-.22185)(2,-.01100)(3,.27300)(4,.64591)(5,1.05115)
+     (6,1.50549)(7,2.01019)(8,2.55630)};
+  \draw[rust,thick,dashed] (8,2.55630)--(11.2535,4.46613);
+  \draw[rust,fill=white,very thick] (11.2535,4.46613) circle[radius=2pt];
+  \draw[teal,line width=1.2pt] plot[mark=*,mark size=1.55pt] coordinates
+    {(0,-.82391)(1,-.52288)(2,-.22185)(3,.07918)(4,.38021)(5,.66745)
+     (6,.98227)(7,1.28668)(8,1.60906)(9,1.93651)(10,2.27404)
+     (11,2.61747)(11.2535,2.75929)};
+  \node[text=rust,anchor=south east] at (8,2.56){360 s};
+  \node[text=teal,anchor=north west] at (7.72,1.55){40.65 s};
+  \node[text=rust,anchor=west,align=left] at (11.44,4.47){\textbf{3.5 projected}\\29,250 s};
+  \node[text=teal,anchor=west,align=left] at (11.44,2.75){\textbf{4 measured}\\574.5 s};
+  \node[text=quiet] at (5.65,-1.98){Labeled rows \enspace (both axes logarithmic)};
+\end{tikzpicture}
+\end{center}
+\vspace{-7pt}
+\note{\textbf{Figure 1.} Reconstruction of the Prior Labs size sweep~\cite{preview}.
+Each filled dot is a per-estimator time recovered from the published total. The dashed
+segment joins the last measurement for 3.5 to its projected endpoint.}
+
+\subsection{Two numbers answer different questions}
+At 1,048,576 rows, the largest table timed for both models, one estimator
+ran $360/40.65=8.86\tm$ faster. Reducing the default ensemble from eight
+estimators to four doubles that advantage to $17.71\tm$.
+
+At ten million rows, Prior Labs estimates 65 hours for the old ensemble
+and reports 38.30 minutes for the new one. The headline follows directly.
+\begin{equation}
+  S_{\rm default}=
+  \underbrace{\frac{65\cdot3600/8}{38.30\cdot60/4}}_{50.91\ \text{per estimator}}
+  \ \cdot\ \underbrace{\frac{8}{4}}_{2\ \text{from count}}
+  \ \simeq\ 101.83 .
+  \label{eq:headline}
+\end{equation}
+Only the count factor is known exactly. The per-estimator ratio includes
+every change to the model and its implementation.
+
+\par\vspace{6pt}\hrule\vspace{5pt}
+{\small\sffamily\pagenav{sec:curve}{Scaling evidence}\hfill
+ \pagenav{sec:quality}{Predictive quality}\hfill
+ \pagenav{sec:pilot}{Our model}\hfill
+ \pagenav{sec:raw}{Data and checks}\par}
+
+% Part I. Reverse engineering.
+\chapterpage{I\quad Evidence for the hypothesis}
+\linespread{1.05}\selectfont
+\section{How the cost of another row changed}\label{sec:curve}
+
+A labeled row in this analysis is an example supplied \emph{at inference}
+to a pretrained model. Let $N$ be the number of these context rows, $Q$ the
+number of unlabeled queries, and $T_v(N)$ the time in seconds for one
+estimator of version $v$. Prior Labs fixed $Q=1{,}000$ and 500 columns on
+one RTX PRO 6000. It measured a single estimator and multiplied by the
+default count~\cite{preview}. Appendix~\ref{sec:raw} reverses that step.
+
+\subsection{The advantage grows with context}
+Increasing $N$ eightfold from 131,072 to 1,048,576 multiplies the old time
+by 32 and the new time by 8.74. For the same interval the effective exponent
+$\log[T_v(8N)/T_v(N)]/\log 8$ falls from 1.67 to 1.04. The effect is
+also visible in the cost of adding rows.
+
+\begin{data}{lrr}
+Interval in labeled rows & Extra time per row, 3.5 & Extra time per row, 4\\
+\midrule
+262,144 to 524,288 & $268.4\,\mu{\rm s}$ & $37.2\,\mu{\rm s}$\\
+524,288 to 1,048,576 & $491.4\,\mu{\rm s}$ & $40.6\,\mu{\rm s}$\\
+\end{data}
+
+For a check that uses no fitted exponent, take three equally spaced points
+on the doubling grid. Writing $T(n)=a+bn+cn^2$ gives
+\begin{equation}
+ D(n)=T(4n)-3T(2n)+2T(n)=6cn^2.
+ \label{eq:curv}
+\end{equation}
+At $n=262{,}144$, $D$ falls from 116.925 to 1.80 seconds. Fixed overhead
+and linear work cancel. The ratio of about 65 measures the change in
+curvature only. Rounding of the chart alone allows values from 52 to 87.
+
+\subsection{How much of the old curve was quadratic?}
+Fit all nine 3.5 measurements by ordinary least squares on seconds per
+estimator, with $x=N/10^6$. The estimated curve is
+\begin{equation}
+ \widehat T_{3.5}(x)=0.1672+47.0721x+282.3620x^2.
+ \label{eq:fit}
+\end{equation}
+\begin{data}{lrrrr}
+Context & Fixed + linear & Quadratic & Share of fit & Entire v4 pass\\
+\midrule
+1,048,576 & 49.53 s & 310.46 s & 86.2\% & 40.65 s\\
+10,000,000 & 470.89 s & 28,236.20 s & 98.4\% & 574.50 s\\
+\end{data}
+
+The fit projects 63.8 hours for eight passes at ten million rows. Fitting
+only from 131,072 rows onward gives 63.9 hours. Both are close to the
+vendor's 65 hours. Whether 3.5 would fit on this device remains open.
+
+\lead{Interpretation.} At ten million rows, removing the fitted quadratic
+cost would leave about 471 seconds, close to the entire 575-second v4
+budget. At the last shared size v4 is even 18\% faster than the fitted
+remainder. Other changes may contribute. The 98.4\% is the share assigned to the
+quadratic term by extrapolation. Only a profiler could assign elapsed time
+to specific kernels.
+
+\chapterpage{I\quad Evidence for the hypothesis}
+\section{What the GPU budget rules out}\label{sec:bound}
+
+Could an ideal kernel execute the previous dense row-attention stack
+within the \emph{measured} v4 budget? This test needs no estimate of how
+long 3.5 would run at ten million rows.
+
+TabPFN-3 already streamed feature processing and used 128 inducing points
+per column. TabPFN-3.5 combined eight 128-dimensional feature tokens into
+one row vector of width 1,024, with 16 query heads. We use the public
+pre-release depth of 24 in-context layers as a reference~\cite{v3,v35,refcode}.
+The actual v4 depth, width and precision remain unknown.
+
+\subsection{A bound that permits changes in depth and width}
+In layer $\ell$, let $d_\ell$ denote the summed width across query heads
+and $\rho_\ell$ the fraction of the $N^2$ context pairs evaluated, averaged
+by head width. With equal key and value widths, computing scores costs
+about $2N^2d_\ell\rho_\ell$ FLOPs. Applying the weights to values costs
+the same. A multiply-add counts as two operations. Thus a necessary
+condition for standard attention at dense peak throughput $P$ and time $T$ is
+\begin{equation}
+ 4N^2\sum_{\ell} d_\ell\rho_\ell \ \leq\ PT .
+ \label{eq:limit}
+\end{equation}
+This allows every clock cycle for those two products, ignoring softmax,
+projections, feature processing, memory movement and feed-forward layers.
+
+\tabtitle{Ten million rows, 574.5 seconds for the entire estimator}
+\begin{data}{lrrrr}
+Arithmetic & Peak TFLOP/s & One dense layer & Layer budget & Share of 24\\
+\midrule
+BF16 or FP16 & 503.8 & 813.0 s & 0.71 & 2.94\%\\
+FP8 & 1,007.6 & 406.5 s & 1.41 & 5.89\%\\
+FP4 sensitivity & 2,015.2 & 203.3 s & 2.83 & 11.78\%\\
+\end{data}
+\note{One layer has width 1,024. We use theoretical dense peaks for the
+full-power RTX PRO 6000 Blackwell Workstation Edition~\cite{gpu}. The
+preview specifies only the GPU family. The FP4 row is a sensitivity check.}
+
+At ten million rows one dense layer requires 409.6 PFLOP. All 24 require
+9,830.4 PFLOP, or 17.1 PFLOP/s within the v4 budget. This is about
+17 times the GPU's dense FP8 peak. At FP8,
+equation~\eqref{eq:limit} permits a total effective width of 1,447 versus
+24,576 in the reference. \textbf{At least 94.1\% of this conventional
+pair arithmetic must change or disappear} under those assumptions.
+The bound combines width, pair count and depth. It gives no estimate of
+how many examples the model discards. At 1.05 million rows the same FP8
+check permits 9.1 reference layers.
+
+\subsection{Where custom kernels could help}
+FlashAttention reduces memory traffic while retaining the requested
+scores~\cite{flash}. K\"ubler et al.\ aligned FP8 quantization between
+context and query attention in Triton, reporting up to $1.72\tm$ kernel
+and $1.67\tm$ end-to-end gains on TabPFN-3~\cite{fp8}. Prior Labs reports
+FP8 attention in 3.5-Plus, which still scales quadratically~\cite{v35}.
+The FP8 study used different workloads. Multiplying its gains into the
+v4 speedup would count an unverified contribution. Prior Labs has not
+identified a v4 CUDA or Triton kernel.
+
+
+\chapterpage{I\quad Evidence for the hypothesis}
+\section{Which interactions could v4 keep?}\label{sec:asym}
+
+Consider a transaction with an unusual combination of merchant, account
+and device. A single past transaction could be decisive. A model can find
+it without first comparing every historical transaction with every other
+one. This motivates a distinction between \emph{preparing the table} and
+\emph{reading from the table}.
+
+\subsection{The two operations already exist in TabPFN}
+Let $H\in\R^{N\tm d}$ encode the labeled context and $U\in\R^{Q\tm d}$
+encode query rows without their labels. Suppressing learned projections,
+one attention head computes
+\begin{equation}
+ \att(A,K,V)=\sm\!\left(\frac{AK^\top}{\sqrt{d_h}}\right)V ,
+ \label{eq:attention}
+\end{equation}
+where $d_h$ is the key width and softmax acts along the key dimension.
+Replacing $A$ by context or query vectors gives very different score counts.
+
+\begin{data}{lrrr}
+Operation & Shape per head & $N=10^7$, $Q=10^3$ & Relative cost\\
+\midrule
+Context self-attention & $N\tm N$ & $10^{14}$ & $1$\\
+Query reads context & $Q\tm N$ & $10^{10}$ & $10^{-4}$\\
+\end{data}
+
+A full query read has \textbf{10,000 times fewer pairs} at the published
+batch size. At the reference width, even 24 such reads require just
+$4\cdot24\cdot1{,}024\cdot QN=0.983$ PFLOP. The comparison concerns
+arithmetic. Repeatedly reading a large cache can still be expensive.
+
+TabPFN-3 uses multi-head attention among labeled rows and a shared
+key/value head for test queries. Its classifier retrieves training labels.
+The 3.5 model keeps that single test-side head and uses a separate
+regression output~\cite{v3,v35}. Our \emph{asymmetric attention}
+hypothesis goes further. The encoder makes context mixing subquadratic
+while the query can still read every row. Sharing a KV head alone
+does not change the number of row pairs.
+
+\subsection{A concrete precedent and an important limit}
+FirePFN uses a hybrid of state-space and linear-attention layers for context
+encoding, then a single cross-attention layer for queries~\cite{fire}.
+At fixed width its row costs are $O(N)+O(NQ)$. It appeared on
+3 December, after the 19 November v4 preview. It demonstrates feasibility
+without establishing the origin of the v4 design.
+
+The managed API can cache the training-side computation. Its documented
+memory cost grows with the training set and estimator count~\cite{cache}.
+That is consistent with retaining row states. An index over rows could
+also grow with $N$. At fixed $Q$, an $NQ$ read and a linear context
+encoder have identical dependence on $N$. The chart cannot separate them.
+
+\lead{Alternative explanation.} A model could instead restrict each
+query to a short list of rows or to the global summaries alone. Either
+choice is compatible with these timings. Section~\ref{sec:tests} describes
+a measurement that could distinguish them.
+
+\chapterpage{I\quad Evidence for the hypothesis}
+\section{How the context encoder might work}\label{sec:mechanisms}
+
+Two plausible mechanisms avoid all-pairs attention. They differ in the
+information a row can receive directly. Both can be combined with the
+query read in Section~\ref{sec:asym}.
+
+\subsection{Global latent vectors}
+A Set Transformer induced attention block starts with $M$ learned vectors
+$\Lambda$~\cite{set}. At a fixed width and omitting residuals and normalization,
+the two operations are
+\begin{equation}
+ Z=\att(\Lambda,H,H),\qquad G=\att(H,Z,Z).
+ \label{eq:slots}
+\end{equation}
+The learned parameters $\Lambda$ are shared across datasets. The states $Z$ are
+specific to the current table. Each of the $N$ rows reads the $M$ summaries
+and retains its own output. The cost is $2NM$ score pairs, linear in $N$
+for fixed $M$. A separate decision is whether the final query reads the
+$M$ summaries alone or all $N$ updated rows.
+
+For one head with fixed weights, the two attention matrices
+$A\in\R^{M\tm N}$ and $D\in\R^{N\tm M}$ mix rows through $DA$, whose
+rank is at most $M$. This limits the global update. A residual connection
+can carry individual row details around it.
+
+TabPFN-3 summarizes individual columns this way~\cite{v3}. Extending
+induction to label-aware rows in v4 remains a hypothesis.
+
+\subsection{Sparse blocks and learned routing}
+Group the rows, run exact attention within each group, then reassign
+rows between layers. Blocks of size $B$ cost $NB$ pairs when full. If a router scores $K$ centers per row and produces
+balanced groups, the approximate count is
+\begin{equation}
+ C(K)=NK+\frac{N^2}{K},\qquad
+ C'(K)=N-\frac{N^2}{K^2},\qquad K_*=\sqrt N .
+ \label{eq:route}
+\end{equation}
+This balances the two terms only if their unit costs are equal. At ten
+million rows, $K=3{,}163$ gives $6.3\cdot10^{10}$ scores versus $10^{14}$.
+If groups have sizes $n_k$, the actual within-group term is
+$\sum_k n_k^2=N^2/K+\sum_k(n_k-N/K)^2$. Imbalance costs real work.
+
+Hutter discussed locality in learned embeddings before launch. The
+informal launch post explains the difficulty of relying on neighboring
+row positions~\cite{interview,discussion}. This favors testing content
+routing, as in Routing Transformer~\cite{routing}. It leaves global
+summaries and repeated random partitions viable.
+
+\subsection{Why an LLM indexer needs modification}
+DeepSeek NSA combines compression and selective reads. YOCO reuses
+memory across layers~\cite{nsa,yoco}. The analogy has limits. Scoring
+\emph{every} noncausal pair with an indexer of 64 heads of width 128,
+as in a literal adaptation of the DeepSeek-V3.2 dimensions~\cite{dsa},
+requires $2N^2\cdot64\cdot128$ operations. At ten million rows that is
+1,626 seconds even at peak FP8, before ordinary attention. Selection
+itself must be cheap.
+
+\chapterpage{I\quad Evidence for the hypothesis}
+\section{Why speed and quality can improve together}\label{sec:quality}
+
+There are two different benefits to measure. A stronger estimator can
+produce better predictions at the same context size. A cheaper estimator
+can use a longer context within the same latency budget. The public
+results show signs of both.
+
+\subsection{One estimator already beats the previous default}
+\begin{data}{lrrrr}
+&\multicolumn{2}{c}{BeyondArena}&\multicolumn{2}{c}{TabArena}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Configuration & Elo & Median s & Elo & Median s\\
+\midrule
+3.5 default & 1,370.3 & 1.308 & 1,855.9 & 0.473\\
+4, one estimator & 1,471.0 & 0.156 & 1,940.7 & 0.038\\
+4, two estimators & 1,510.7 & 0.234 & 1,952.6 & 0.067\\
+4, four estimators & 1,522.2 & 0.297 & 1,984.0 & 0.118\\
+\end{data}
+\note{Values come from the two interactive time--Elo panels~\cite{preview}.
+Times are medians per 1,000 test rows across datasets. Compare ratings
+within each panel only. The preview reports one seed for v4 and a
+17 November snapshot of baselines.}
+
+One v4 estimator leads the 3.5 default by 100.7 and 84.8 Elo. Moving from one to four adds
+51.2 and 43.3 more points, respectively. Strong individual predictions
+leave room to halve the default ensemble. The ratios of default median
+times are $4.40\tm$ and $4.01\tm$ on these mixed workloads. Elo is a
+relative rating and has no fixed conversion to percentage accuracy.
+
+The hosted default also changes its input views. Prior Labs describes
+one untransformed view plus power, squashing and quantile transforms.
+The 3.5 report described removing external feature transforms~\cite{views,v35}.
+The single-view preview configuration is unspecified. A matched pretraining
+ablation would be needed to attribute the gain to attention.
+
+\subsection{The effect survives a common row cap}
+We paired 21 RelArena tasks with the same feature cache, seed and
+200,000-row cap per estimator~\cite{rel}. V4 improved quality on 15 and
+predicted faster on 20. The median speedup was $3.63\tm$. All nine tasks
+above the cap improved on both measures, although they come from just
+three databases. Different samples and serving conditions remain possible
+(Appendix~\ref{sec:rel}).
+
+On one nested Covertype split, v4 improved accuracy over 3.5 by only
+0.04 percentage points at 400,000 rows. Doubling v4's own context from
+200,000 to 400,000 improved it by 0.63 points~\cite{cover}. The larger
+gain came from letting the same model see more examples.
+
+\lead{Working explanation.} A cheaper context encoder can free compute
+for longer training tasks and more examples at inference. Direct retrieval
+could preserve rare matches. The public scores cannot separate these
+effects from the synthetic task distribution, model capacity or metadata.
+The v4 preview gives no matched ablation, curriculum, pretraining lengths,
+generator mixture or token budget.
+
+
+\chapterpage{I\quad Controlled experiments}
+\section{Which information can we compress?}\label{sec:probe}
+
+We built a small in-context classifier on a CPU to test a narrow question.
+If the labeled rows already interact in blocks, how much do we lose when a
+query sees only block averages? The classifier uses no TabPFN weights.
+Its dense arrays allow a controlled accuracy comparison and provide no
+estimate of GPU speed.
+
+\subsection{A reproducible model of retrieval}
+For each seed we generated 640 classification tasks with 128 labeled rows
+and 32 queries. The generators mix linear, nonlinear, multiplicative,
+cluster and threshold tasks with label noise. Each feature uses the
+context mean and standard deviation, with clipping at five standard
+deviations. For $p$ input features the fixed score of head $\beta$ is
+\begin{equation}
+ s_\beta(u,x_i)=-\frac{\beta\log N}{p}\lVert u-x_i\rVert_2^2,
+ \qquad \beta\in\{0.5,2,8\}.
+ \label{eq:cpu}
+\end{equation}
+Each head reads one-hot labels both directly and after smoothing over
+allowed neighbors. Pairwise smoothing excludes self-edges. A shared
+linear rule combines the resulting probabilities, their stabilized logs
+and class frequencies. We fitted only this rule on synthetic queries by
+regularized conditional likelihood. Every row below uses its own fit.
+
+\tabtitle{Accuracy (\%) and log loss for two evaluation context sizes}
+\begin{data}{llrrrr}
+& & \multicolumn{2}{c}{128 rows} & \multicolumn{2}{c}{512 rows}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Context update & Query reads & Acc. & Loss & Acc. & Loss\\
+\midrule
+Dense & All rows & 85.84 & .4228 & 88.78 & .3632\\
+Random blocks & All rows & 85.23 & .4274 & 88.53 & .3459\\
+Feature blocks & All rows & 84.44 & .4423 & 88.35 & .3601\\
+Feature blocks & Two closest blocks & 83.67 & .4654 & 87.34 & .3731\\
+Feature blocks & One mean per four & 83.09 & .4595 & 87.37 & .3778\\
+Feature blocks & One mean per block & 77.96 & .5440 & 80.95 & .5055\\
+Centroids & All rows & 84.15 & .4394 & 88.27 & .3411\\
+Blocks + centroids & All rows & 84.46 & .4354 & 88.46 & .3515\\
+No update & All rows & 83.93 & .4497 & 87.95 & .3601\\
+\end{data}
+\note{We averaged 12 matched splits and three seeds within each dataset,
+then weighted datasets equally. The 128-row column covers 14 numeric
+datasets and the 512-row column covers the five large enough for that
+test~\cite{tables}. Compare methods within a column.}
+
+\subsection{The clearest contrast}
+Holding the feature partition fixed, individual reads beat one mean per
+block on 12 of 14 datasets at 128 rows. The mean gain was 6.48 percentage
+points, the median 1.89 and the mean without Digits 4.35. At 512 rows
+the gain was 7.39 points and all five datasets favored individual reads.
+Two-block retrieval recovered much of the loss. These results support
+preserving access to individual examples and leave the optimal number
+of examples to retrieve open.
+
+\chapterpage{I\quad Controlled experiments}
+\section{Does a longer training context help more?}\label{sec:length}
+
+A cheaper operator could benefit disproportionately from longer
+pretraining contexts. Testing that claim requires increasing the dense
+model's training length as well. In a second experiment, both lengths
+used the same 192 synthetic tasks per seed and the same 32 supervised
+queries per task. The shorter run used the first 128 of 512 labeled rows.
+We evaluated both on five real datasets at 512 rows.
+
+\tabtitle{Changing only the number of labeled rows supplied during pretraining}
+\begin{data}{lrrrrr}
+&\multicolumn{2}{c}{Accuracy (\%)}&&\multicolumn{2}{c}{Log loss}\\
+\cmidrule(lr){2-3}\cmidrule(l){5-6}
+Context update & 128 & 512 & Gain (pp) & 128 & 512\\
+\midrule
+Dense & 88.96 & 89.27 & $+0.31$ & .3539 & .3361\\
+Random blocks & 88.61 & 89.00 & $+0.39$ & .3421 & .3192\\
+Feature blocks & 88.35 & 88.64 & $+0.29$ & .3609 & .3371\\
+Centroids & 88.38 & 88.79 & $+0.41$ & .3390 & .3105\\
+Blocks + centroids & 88.44 & 88.88 & $+0.44$ & .3506 & .3149\\
+Coarse pooled read & 80.99 & 81.03 & $+0.04$ & .5035 & .5010\\
+\end{data}
+\note{pp denotes percentage points. Gains use unrounded values. The last
+row pools the final read. The hybrid combines feature-block and centroid
+statistics with six extra coefficients. The centroids are fixed group
+averages, distinct from the learned vectors in equation~\eqref{eq:slots}.}
+
+\subsection{Subtract the improvement that dense attention also gets}
+For dataset $i$ let $\Delta_i(a)$ be the change in test accuracy when
+training method $a$ at 512 versus 128 rows. The quantity of interest is
+$\Delta_i(\text{hybrid})-\Delta_i(\text{dense})$.
+
+\begin{data}{lrrr}
+Dataset & Dense gain & Hybrid gain & Extra gain (pp)\\
+\midrule
+Banknote authentication & $+0.09$ & $+0.20$ & $+0.11$\\
+Digits & $+0.13$ & $+0.74$ & $+0.61$\\
+Phoneme & $+0.48$ & $+0.54$ & $+0.07$\\
+Pima diabetes & $-0.30$ & $+0.22$ & $+0.52$\\
+Breast cancer, diagnostic & $+1.17$ & $+0.49$ & $-0.68$\\
+\end{data}
+
+The hybrid gained on all five tasks and finished 0.08 points below the
+short dense model. Long dense training still had the highest accuracy.
+The hybrid's extra gain averaged $0.124$ points. \textbf{Removing Digits
+reduced it to $0.003$ points.} Its extra reduction in log loss also fell
+from 0.0179 to 0.0045. Pima accuracy rose while its log loss worsened.
+
+These paired runs held supervision fixed, but the longer contexts used
+more compute. Five datasets and overlapping splits cannot establish an
+equal-compute advantage. The result motivates a larger experiment with
+separate controls for training exposure and GPU-hours.
+
+
+% Part II. Our proposed model. Numerical settings are pilot choices.
+\chapterpage{II\quad Design implications}
+\section{The first model we should pretrain}\label{sec:pilot}
+
+\lead{Start with shuffled blocks and a full query read.} Keep the existing
+feature and label encoders. Change only the communication between labeled
+rows. Add learned global summaries as a separate variant, so that the
+experiment measures what those summaries buy.
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=hair,rounded corners=2pt,fill=white,inner sep=5pt,
+    align=center,font=\sffamily\small,minimum height=10mm},
+  line/.style={-{Stealth[length=1.85mm]},line width=.8pt,draw=quiet}]
+  \node[box,text width=2.10cm] (x) at (0,0) {Labeled\\row vectors};
+  \node[box,text width=3.02cm,draw=teal,fill=tint] (b) at (3.83,.76)
+    {Exact attention\\in shuffled blocks};
+  \node[box,text width=3.02cm,dashed,draw=teal] (z) at (3.83,-.76)
+    {Optional global\\summaries};
+  \node[box,text width=2.56cm] (h) at (7.75,0)
+    {One updated\\state per row};
+  \node[box,text width=2.51cm,draw=teal,fill=tint] (r) at (11.45,0)
+    {Query reads\\individual rows};
+  \node[font=\sffamily\small,text=quiet] (q) at (11.45,1.35) {Unlabeled query};
+  \node[font=\sffamily\small,text=quiet] (o) at (11.45,-1.35) {Prediction};
+  \draw[line] (x.east)--(b.west);
+  \draw[line,dashed] (x.east)--(z.west);
+  \draw[line] (b.east)--(h.west);
+  \draw[line,dashed] (z.east)--(h.west);
+  \draw[line] (h.east)--(r.west);
+  \draw[line] (q.south)--(r.north);
+  \draw[line] (r.south)--(o.north);
+\end{tikzpicture}
+\end{center}
+\vspace{-6pt}
+\note{\textbf{Figure 2.} Proposed architecture. A prediction can use a
+rare row directly. Global summaries let a row incorporate evidence from
+other blocks, even when those blocks contain no close neighbors.}
+
+\subsection{The row update}
+Let $(H_0)_i=f_\theta(x_i)+e_\theta(y_i)$ and
+$U_j=f_\theta(x_j^{\rm query})$. At layer $\ell$, apply a permutation
+$P_\ell$, split the context into blocks of $B=256$ rows and compute
+exact self-attention within each block. Inverting the permutation restores
+the row identities. With projections and layer normalization suppressed,
+\begin{align}
+ A_\ell&=P_\ell^\top\,\mathrm{BlockAtt}_B(P_\ell H_\ell),\\
+ H_{\ell+1}&=H_\ell+A_\ell+\gamma_\ell G_\ell ,
+ \qquad G_\ell=\att(H_\ell,Z_\ell,Z_\ell).
+ \label{eq:pilot}
+\end{align}
+For the basic model omit $G_\ell$. For the second variant, compute
+$Z_\ell$ from $M=32$ learned slots using equation~\eqref{eq:slots}
+and learn the scalar gate $\gamma_\ell$. Keep the feed-forward
+blocks identical. Start with one final read $Y_{\rm read}=\att(U,H_L,H_L)$ and
+compare it with repeated reads at matched depth. Queries never write
+back to the labeled states. Their targets enter only the loss.
+
+\subsection{Why random blocks come first}
+In the first CPU experiment, random groups beat the feature partition
+on 12 of 14 datasets at 128 rows. At 512 rows the dense and random-block
+means differed by just 0.244 points. The feature partition used recursive
+projection splits, so this result leaves a learned router worth testing.
+
+Reshuffling creates new paths between blocks. It also introduces randomness.
+For two fixed rows and independent partitions of equal size, the probability
+they share a block at least once in $L$ layers is
+$1-[1-(B-1)/(N-1)]^L$. At $N=65{,}536$ and $L=12$ this is only
+$4.57\%$. Indirect paths remain possible. Test shuffled input orders
+and repeated partitions before assuming order invariance.
+
+\lead{Engineering choice.} For a fixed partition, moving rows across
+blocks changes the computation. Carry independent random keys with each
+row and regenerate partitions by sorting those keys to test equivariance
+under a pure reordering. Then change the keys to measure variation due
+to the partition itself.
+
+\chapterpage{II\quad Design implications}
+\section{Budget the context and query paths separately}\label{sec:budget}
+
+For $L$ context layers and $R$ query reads, let $c=B+2M$ denote the
+number of local and global comparisons per context row in one layer.
+With equal widths, no summary self-attention and negligible padding,
+the two score counts and their ratio are
+\begin{align}
+ C_{\rm dense}&=LN^2+RQN,&
+ C_{\rm block}&=LNc+RQN, \nonumber\\
+ \frac{C_{\rm dense}}{C_{\rm block}}&=\frac{LN+RQ}{Lc+RQ},&
+ f_{\rm query}&=\frac{RQ}{Lc+RQ}.
+ \label{eq:budget}
+\end{align}
+The controlled comparison keeps the same number of reads on both sides.
+Queries exceed half the block model's comparisons when $Q>Lc/R$.
+With 12 context layers and one final read the threshold rises from 320 to
+3,840 queries. This is the reason to vary read frequency in the pilot.
+
+\tabtitle{Worked example with 65,536 labeled rows, 256-row blocks and 32 slots}
+\begin{data}{rrrrr}
+Queries & Dense pairs & Block + slot pairs & Pair ratio & Query share\\
+\midrule
+1 & 4.295 B & 21.0 M & $204.2\tm$ & 0.3\%\\
+256 & 4.312 B & 37.7 M & $114.2\tm$ & 44.4\%\\
+1,024 & 4.362 B & 88.1 M & $49.5\tm$ & 76.2\%\\
+8,192 & 4.832 B & 557.8 M & $8.7\tm$ & 96.2\%\\
+16,384 & 5.369 B & 1,094.7 M & $4.9\tm$ & 98.1\%\\
+\end{data}
+\note{One context layer and one query read, $L=R=1$. B and M in the table
+denote billions and millions. Counts exclude projections and data movement.
+A $49.5\tm$ ratio of pairs is not a latency forecast.}
+
+At fixed $Q$, both block processing and the query read are linear in $N$.
+If $Q=\alpha N$, the read costs $\alpha N^2$. During pretraining, a fixed
+query fraction can erase the intended scaling benefit. Start with fixed
+$Q$ and report supervised queries per GPU-hour alongside rows per second.
+
+\subsection{Memory and kernels}
+\begin{data}{llr}
+Illustrative BF16 allocation & Number of elements & Size\\
+\midrule
+All cell states & $10^7\cdot500\cdot128$ & 1.28 TB\\
+One vector per row & $10^7\cdot1{,}024$ & 20.48 GB\\
+One shared KV head per layer & $10^7\cdot24\cdot2\cdot64$ & 61.44 GB\\
+All router scores & $10^7\cdot3{,}163$ & 63.26 GB\\
+\end{data}
+\note{Decimal units and illustrative 3.5 dimensions. Lifetimes differ.
+The cache estimate excludes the classifier's retrieval keys and other states.}
+
+Stream the feature encoder. Accumulate global summaries in tiles, pack
+blocks contiguously, run fused attention and scatter back. If routing is
+needed, tile the 31.6 billion center scores. Use online softmax for queries.
+Measure packing, projections, attention, backward passes and transfers
+separately. Compare BF16 with FP8 at matched quality before committing
+to a specialized kernel.
+
+\chapterpage{II\quad Design implications}
+\section{Where CRUMB could add value}\label{sec:crumb}
+
+The cheaper the context encoder becomes, the more important it is to
+control the cost of reading individual rows. This is the reason to test
+CRUMB alongside the new backbone.
+
+\subsection{Two separate decisions}
+Our CRUMB paper~\cite{crumb} clusters query rows and selects a labeled
+subset for each cluster. The underlying PFN runs unchanged. For a query
+cluster $U_j$ and selected subset $S_j$, the distributional objective can
+be written as a squared distance between kernel mean embeddings,
+\begin{equation}
+ \operatorname{MMD}^2(S_j,U_j)=
+ \left\|\frac{1}{|S_j|}\sum_{x\in S_j}\phi(x)
+ -\frac{1}{|U_j|}\sum_{u\in U_j}\phi(u)\right\|_{\mathcal H}^{2}.
+ \label{eq:mmd}
+\end{equation}
+Here $\phi$ maps features into a reproducing kernel Hilbert space.
+Greedy selection seeks a subset that resembles the queries. The
+attention architecture then determines how the selected rows interact.
+
+The paper appeared on 9 June 2026. Prior Labs' November preview and
+December release describe a subquadratic model capable of a single
+forward pass over ten million rows~\cite{preview,release}. Neither
+disclosure identifies query clustering or MMD selection. The chronology
+establishes public availability. There is no evidence of adoption.
+
+\subsection{When repeated context construction cancels the saving}
+Assume $J$ clusters, each with $m$ labeled rows, $Q$ queries in total
+and a fresh context per cluster. The block model's pair count becomes
+$LJmc+RQm$. Comparing with equation~\eqref{eq:budget}, it decreases if
+\begin{equation}
+ J < \frac{N}{m}+\frac{RQ}{Lc}\left(\frac{N}{m}-1\right).
+ \label{eq:break}
+\end{equation}
+For $L=R=1$, $N=65{,}536$, $Q=1{,}024$, $c=320$ and $m=4{,}096$,
+the break-even point is 64 clusters. The table uses eight clusters.
+
+\begin{data}{lrrr}
+Model and input & Context & Query & Total\\
+\midrule
+Dense, full table & 4,295.0 M & 67.1 M & 4,362.1 M\\
+Dense, CRUMB & 134.2 M & 4.2 M & 138.4 M\\
+Blocks and slots, full table & 21.0 M & 67.1 M & 88.1 M\\
+Blocks and slots, CRUMB & 10.5 M & 4.2 M & 14.7 M\\
+\end{data}
+
+The last two rows differ by a factor of six before selection and encoding.
+With 12 context layers and one final read, the break-even point falls
+to 20 clusters. Reusing a full context across batches further reduces the
+potential gain because its construction cost is amortized. Measure cold and cached latency separately. At the
+same subset size, compare MMD with uniform sampling and track rare-match
+retention, drift and sensitivity to the other queries in a batch. No
+latency or quality measurement for this combination is assumed.
+
+
+\chapterpage{II\quad Design implications}
+\section{Two tests that could change the design}\label{sec:tests}
+
+\subsection{Can a query still use the one row that matters?}
+A retrieval head can rank the right row first and give it almost no weight. Suppose
+one relevant key scores $\Delta$ logits above $N-1$ equally scored
+distractors. In one softmax head its weight $p$ and the gap required to
+achieve a specified weight satisfy
+\begin{equation}
+ p=\frac{1}{1+(N-1)e^{-\Delta}},
+ \qquad
+ \Delta=\log(N-1)+\log\frac{p}{1-p}.
+ \label{eq:dilution}
+\end{equation}
+\begin{data}{rrr}
+Context rows & Gap for 50\% weight & Weight if $\Delta=10$\\
+\midrule
+10,000 & 9.21 & 68.78\%\\
+100,000 & 11.51 & 18.05\%\\
+1,000,000 & 13.82 & 2.16\%\\
+10,000,000 & 16.12 & 0.22\%\\
+\end{data}
+
+A thousandfold increase in distractors requires about 6.91 extra logits
+to keep the same mass. Real scores vary, so this is a diagnostic example.
+TabPFN-3 introduced learned query and length scaling. FirePFN multiplies
+by a learned per-head factor times log context length~\cite{v3,fire}.
+
+\lead{Experiment.} Assign random labels to synthetic entity keys. Give
+each query one matching row, then add unrelated keys. Compare against a
+no-match control and repeat after changing only the matched label.
+Track key rank, attention mass, the prediction change and calibration.
+Vary the temperature with the number of keys a head actually sees and
+include tasks for which averaging many records is optimal.
+
+The public 3 and 3.5 code exposes
+\texttt{get\_attention\_readout} for the last in-context layer and, in
+classification, for the decoder~\cite{readout}. Use these as reference
+measurements. The label intervention tests whether attention mass predicts
+actual use of a row. The public method gives no access to v4 internals.
+
+\subsection{Does the cost per additional query grow with context?}
+Hold feature count and estimator count fixed. With confirmed warm cache
+hits, estimate the slope
+\begin{equation}
+ b(N)=\frac{\operatorname{median} T_{\rm hit}(N,Q_2)-
+                \operatorname{median} T_{\rm hit}(N,Q_1)}{Q_2-Q_1}.
+ \label{eq:cache}
+\end{equation}
+Use nested input prefixes and randomize repeated batches of 1, 32, 256
+and 1,024 queries. Start with 4,096 to 65,536 rows. Extend to 8,192
+queries where supported and toward the four-million-row cache limit~\cite{cache}. A slope growing with $N$
+supports a dense read. A plateau favors bounded retrieval. Batching,
+chunking, transfers, queues and cache misses can confound either result.
+Only verified hits should enter the estimate. The proposed cache script
+has been checked with mock metadata. We have no live v4 cache timings.
+
+\chapterpage{II\quad Design implications}
+\section{A pretraining plan with a decision rule}\label{sec:decision}
+
+\subsection{First isolate the architecture}
+Pretrain each variant with its intended attention pattern. Hold the
+synthetic episodes, encoder, widths, metadata, optimizer schedule and
+number of supervised queries fixed. Use one estimator and at least three
+paired seeds. Begin at 8k to 32k labeled rows per task with 256 queries,
+then evaluate at 65,536 rows. Include longer contexts up to 128k after
+selection and reserve a separate test of extrapolation.
+
+\begin{data}{lll}
+Variant & Labeled-row exchange & Question answered\\
+\midrule
+Dense & All pairs & What quality can we retain?\\
+Direct read & None after encoding & Does row mixing help?\\
+Blocks & Shuffle, then mix locally & Is local mixing sufficient?\\
+Blocks + slots & Local plus global & Do shared statistics help?\\
+\end{data}
+
+Keep the full read fixed first. Then hold the summary encoder fixed and
+compare reading summaries alone, summaries plus rows, and selected blocks
+of individual rows. Vary the slot count. If grouping matters, compare
+random blocks with a balanced router and a linear or bidirectional mixer.
+
+\subsection{Then separate the model from the task generator}
+Cross the dense model $D$ and the best efficient model $E$ with the
+current generator $P_0$ and an expanded generator $P_1$. Add repeated
+entities, rare matches, heavy-tailed categories, time shifts, new groups
+and base-rate tasks. For a lower-is-better validation loss $F$, define
+\begin{equation}
+ I=[F(E,P_1)-F(E,P_0)]-[F(D,P_1)-F(D,P_0)].
+ \label{eq:interaction}
+\end{equation}
+At matched exposure, $I<0$ favors a larger generator benefit for the
+efficient design. Repeat at equal GPU-hours. A win only in the second
+comparison supports reinvesting saved computation. Change context length
+in a separate experiment. Kumo Tabular and TabICLv2 motivate controls for
+length and the training prior~\cite{kumo,tabicl}.
+
+\subsection{Proposed criteria for a larger run}
+For each task family, average per-dataset ratios of candidate to dense
+loss, using log loss for classification and MAE for regression. Use paired
+bootstrap resampling by independent dataset or source database. Predefine
+rare-positive, time and held-out-group slices. Check calibration separately.
+
+\lead{Scale the simplest model} whose one-sided 95\% upper bound is below
+1.01 overall and 1.03 on each priority slice. Also require median cold latency,
+including context construction, to be at most half that of the dense model at
+$65{,}536\tm128$ with 256 queries. Claim improved quality only below
+1.00 at equal GPU-hours. Record peak memory, warm median and p95 on
+identical hardware. If the dense model exceeds memory, compare latency at the largest
+common size and report added capacity separately. Set the final tolerances
+for the intended workload before looking at results.
+
+% Supporting data and independent checks.
+\chapterpage{Appendix\quad Timing reconstruction}
+\appendix
+\section{Timing data and prediction checks}\label{sec:raw}
+
+The interactive chart~\cite{preview} reports minutes for a default
+ensemble. For minutes $m_v$ and estimator count $e_v$, compute
+$T_v=60m_v/e_v$. Rows above 1,048,576 lack a timed 3.5 comparator.
+Small values are sensitive to the chart's rounding.
+
+\begin{data}{rrrrrrr}
+& \multicolumn{2}{c}{Default minutes} &\multicolumn{2}{c}{Seconds per pass}&
+\multicolumn{2}{c}{Speedup}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Rows & 3.5 & 4 & 3.5 & 4 & Per pass & Default\\
+\midrule
+4,096 & .06 & .01 & .450 & .15 & 3.00 & 6.00\\
+8,192 & .08 & .02 & .600 & .30 & 2.00 & 4.00\\
+16,384 & .13 & .04 & .975 & .60 & 1.625 & 3.25\\
+32,768 & .25 & .08 & 1.875 & 1.20 & 1.56 & 3.125\\
+65,536 & .59 & .16 & 4.425 & 2.40 & 1.84 & 3.69\\
+131,072 & 1.50 & .31 & 11.250 & 4.65 & 2.42 & 4.84\\
+262,144 & 4.27 & .64 & 32.025 & 9.60 & 3.34 & 6.67\\
+524,288 & 13.65 & 1.29 & 102.375 & 19.35 & 5.29 & 10.58\\
+1,048,576 & 48.00 & 2.71 & 360.000 & 40.65 & 8.86 & 17.71\\
+2,097,152 & --- & 5.76 & --- & 86.40 & --- & ---\\
+4,194,304 & --- & 12.53 & --- & 187.95 & --- & ---\\
+8,388,608 & --- & 27.63 & --- & 414.45 & --- & ---\\
+10,000,000 & $3{,}900^*$ & 38.30 & $29{,}250^*$ & 574.50 & $50.91^*$ & $101.83^*$\\
+\end{data}
+\note{$^*$Uses the vendor's projected 3.5 cost. The separate $200\tm$
+comparison uses a 127-hour projection for Kumo-Tabular L at full context.
+Its default cap is 200,000 rows per estimator~\cite{preview,kumo}.}
+
+\subsection{Predict the last shared point from smaller tables}
+Least squares on the first eight sizes gives the following retrospective
+predictions at $N=1{,}048{,}576$. The first two forms use the known
+3.5 time at the target size. Even an additive overhead plus a constant
+speed multiplier predicts far too much time.
+
+\begin{data}{lrrr}
+Model fitted through 524,288 & Predicted & Measured & Error\\
+\midrule
+$T_4=bT_{3.5}$ & 72.71 s & 40.65 s & $+78.9\%$\\
+$T_4=a+bT_{3.5}$ & 68.21 s & 40.65 s & $+67.8\%$\\
+$T_4=a+bN$ & 38.64 s & 40.65 s & $-5.0\%$\\
+$T_{3.5}=a+bN+cN^2$ & 358.87 s & 360.00 s & $-0.3\%$\\
+\end{data}
+
+\subsection{Rounding in the curvature test}
+Rounding to $0.01$ minute implies at most $0.3/e_v$ seconds of error per
+estimator per point. The absolute coefficients in equation~\eqref{eq:curv}
+sum to six. Thus the extreme ratios are
+$(116.925\mp0.225)/(1.80\pm0.45)$. This interval covers only rounding.
+There are no published repeat-level timing errors.
+
+
+\chapterpage{Appendix\quad Alternative explanations}
+\section{What a curve or a leaderboard can hide}\label{sec:alternates}
+
+\subsection{Several cost models fit the timing curve}
+For v4 the effective exponent over 1.05M to 8.39M rows is 1.12.
+Including the 10M point raises it to 1.17. To see how much rests on that
+last point, fit seconds per million rows $y_i=T_4(x_i)/x_i$ by ordinary
+least squares, using $x_i=N_i/10^6$. The first fit uses the seven powers
+of two from 131,072 through 8,388,608. Report mean absolute percentage
+error $100\,\mathrm{mean}_i|\widehat y_i/y_i-1|$.
+
+\begin{data}{lrrr}
+Fitted $T_4(x)/x$ & Grid error & 10M prediction & Refit error\\
+\midrule
+$40.46$ & 9.73\% & 405 s & 13.69\%\\
+$34.48+6.43\log(1+x)$ & 0.99\% & 499 s & 3.57\%\\
+$33.33+5.53\sqrt{x}$ & 0.60\% & 508 s & 2.93\%\\
+$36.53+1.65x$ & 2.15\% & 531 s & 2.25\%\\
+\end{data}
+\note{The last column refits each form on all eight points, including
+the held-out endpoint. Coefficients shown are from the first fit.}
+
+The apparent winner on the regular grid is consistent with a linear cost
+plus a routing term proportional to $N^{3/2}$. Its endpoint prediction
+misses 574.5 seconds by 11.5\%. After refitting, a small quadratic term
+wins this particular comparison. Padding, indexing and memory pressure can
+produce similar curvature over a finite range. Neither ranking identifies
+the asymptotic algorithm.
+
+A simple counterexample is a context encoder with a fixed number of
+slots and a dense read. If its time is $aN+bNQ$, the size sweep
+estimates only $a+1{,}000b$. Even perfect timings at that query count
+would leave the split between the two operations unknown.
+
+\subsection{Large and time-ordered datasets overlap}
+We joined the official BeyondArena split sizes and split regimes by
+dataset name, matching all 142 datasets~\cite{splits}. We used the largest
+training split to assign size. The counts describe the suite. Individual
+preview evaluations may use a different subset.
+
+\begin{data}{lrrrr}
+Regime & Datasets & Above 100k & Share large & v4 minus 3.5 Elo\\
+\midrule
+Temporal & 21 & 12 & 57.1\% & $+231$\\
+Grouped & 18 & 4 & 22.2\% & $+235$\\
+Random & 103 & 6 & 5.8\% & $+120$\\
+All & 142 & 22 & 15.5\% & ---\\
+\end{data}
+
+On the large subset the preview gives v4 1,560 Elo, 3.5 1,164 and
+RealMLP 1,268. Thus the gaps are 396 and 292 against different baselines.
+A large-table advantage can also drive the temporal result. In addition,
+v4 received group IDs. In a separate 3.5 evaluation, supplying IDs on
+label-per-sample tasks moved grouped Elo from 1,187 to 1,267. The API can
+add summaries for some grouped tasks~\cite{preview,v35,groups}. Subtracting
+80 from another rating pool would be invalid. Hold metadata fixed within
+each size and split regime.
+
+\chapterpage{Appendix\quad RelArena}
+\section{All 21 paired relational tasks}\label{sec:rel}
+
+We matched the 28 September and 1 December 2026 hosted submissions on
+database and task~\cite{rel}. Both used seed zero, cached relational
+features and the same recent-row sampling rule. Original training counts
+indicate which tasks likely hit the 200k cap~\cite{sizes}. The eight and four
+estimators can see different samples. Two older runs used a staging
+deployment with a higher upload limit.
+
+\tabtitle{Test scores and prediction time after refit}
+\begingroup
+\renewcommand{\arraystretch}{1.10}
+\begin{data}{lllrrrr}
+Source & Task & Metric & 3.5 & 4 & Time ratio & Rows\\
+\midrule
+Amazon & item-churn & AUC & .82865 & .83250 & 3.54 & 2,559,264\\
+ & item-ltv & MAE & 45.27051 & 38.80272 & 3.63 & 2,707,679\\
+ & user-churn & AUC & .71170 & .71509 & 4.99 & 4,732,555\\
+ & user-ltv & MAE & 13.87712 & 13.76746 & 4.94 & 4,732,555\\
+\addlinespace[3pt]
+Avito & ad-ctr & MAE & .03126 & .03097 & 1.35 & 5,100\\
+ & user-clicks & AUC & .69163 & .66555 & 4.65 & 59,454\\
+ & user-visits & AUC & .67245 & .67193 & 5.04 & 86,619\\
+\addlinespace[3pt]
+Event & user-attendance & MAE & .24165 & .24176 & 2.30 & 19,261\\
+ & user-ignore & AUC & .78404 & .83523 & 2.41 & 19,239\\
+ & user-repeat & AUC & .76049 & .77380 & 2.16 & 3,842\\
+\addlinespace[3pt]
+F1 & driver-dnf & AUC & .72781 & .71643 & .69 & 11,411\\
+ & driver-position & MAE & 3.75740 & 3.70523 & 2.77 & 7,453\\
+ & driver-top3 & AUC & .79170 & .78632 & 1.88 & 1,353\\
+\addlinespace[3pt]
+H\&M & item-sales & MAE & .03648 & .03289 & 4.74 & 5,485,184\\
+ & user-churn & AUC & .70602 & .70925 & 5.68 & 3,871,410\\
+\addlinespace[3pt]
+Stack & post-votes & MAE & .06273 & .06221 & 4.42 & 2,451,921\\
+ & user-badge$^*$ & AUC & .88344 & .88784 & 2.94 & 3,386,276\\
+ & user-engagement$^*$ & AUC & .90766 & .90946 & 4.16 & 1,360,850\\
+\addlinespace[3pt]
+Trial & site-success & MAE & .37761 & .38614 & 5.56 & 151,407\\
+ & study-adverse & MAE & 34.40137 & 27.02339 & 3.69 & 43,335\\
+ & study-outcome & AUC & .76456 & .77263 & 2.11 & 11,994\\
+\end{data}
+\endgroup
+\note{Higher ROC AUC and lower mean absolute error (MAE) are better.
+Time ratio is 3.5 divided by v4. Stars mark the staging cases.
+Client versions and deployment dates differed.}
+
+\begin{data}{lrrrrr}
+Subset & Tasks & Quality wins & Faster & Both & Median ratio\\
+\midrule
+All & 21 & 15 & 20 & 15 & 3.63\\
+Above 200k & 9 & 9 & 9 & 9 & 4.42\\
+At most 200k & 12 & 6 & 11 & 6 & 2.35\\
+Excluding staging & 19 & 13 & 18 & 13 & 3.63\\
+\end{data}
+
+Classification improved on 8 of 12 tasks, with a median AUC gain of
+0.0033. Regression improved on 7 of 9 with a median relative MAE
+reduction of 0.93\%. Dropping one database at a time yields median
+speedups from $2.94\tm$ to $3.92\tm$. Including refit gives $2.73\tm$
+overall. All five binary tasks above the cap favor v4. Only three databases supply
+the nine above-cap tasks, so size and database identity remain confounded.
+
+\chapterpage{Appendix\quad Replication notes}
+\section{Quality checks and reproducibility}\label{sec:repeat}
+
+\subsection{One fixed test set with nested contexts}
+The Prior Labs Covertype notebook~\cite{cover} holds 20,000 test rows
+and 10,000 validation rows fixed. It expands the training sample on a
+stratified random split. The API times include upload, fitting and prediction.
+BeyondArena uses a grouped split for this dataset.
+
+\begin{data}{rrrrrr}
+Labeled rows & 3.5 acc. & 4 acc. & 3.5 log loss & 4 log loss & Time ratio\\
+\midrule
+10,000 & 88.54\% & 88.48\% & .2977 & .3051 & 1.18\\
+50,000 & 94.86\% & 95.04\% & .1318 & .1337 & 3.31\\
+100,000 & 96.32\% & 96.44\% & .0929 & .0938 & 3.41\\
+200,000 & 97.46\% & 97.54\% & .0627 & .0605 & 7.92\\
+400,000 & 98.13\% & 98.17\% & .0452 & .0434 & 10.67\\
+\end{data}
+\note{Accuracy follows the notebook's pivot, which sometimes differs by
+0.01 percentage points from the printed runs. At 400k the measured times
+were 298.47 seconds for 3.5 and 27.96 seconds for v4.}
+
+\subsection{Independent checks and counterexamples}
+The TabArena maintainers ran a fixed v4-Plus checkpoint on 2,000 BeyondArena
+splits with no failures, placing first among 47 submissions at 1,518
+Elo~\cite{tabarena}. The Plus run and the preview have different pools
+and pipelines. On TabArena the preview overview puts LimiX-2 at 1,994
+and v4 at 1,984, within reported uncertainty~\cite{preview}.
+
+In a separate 26-dataset comparison, InducedTFM scored 0.8234 mean ROC AUC
+against 0.8228 for TabICLv2 and 0.8010 for a hybrid with a narrow feature
+bottleneck~\cite{induced}. Compression can work, but the location and
+capacity of the bottleneck matter. Retrieval-based accounts of generalization
+also motivate the rare-key experiment~\cite{retrieve}.
+
+The database-level median time ratios in Appendix~\ref{sec:rel} were
+4.28 for Amazon, 4.65 for Avito, 2.30 for Event, 1.88 for F1, 5.21 for
+H\&M, 4.16 for Stack and 3.69 for Trial. Avito user-clicks illustrates
+the tradeoff. AUC fell from 0.6916 to 0.6655 while latency improved by a
+factor of 4.65.
+
+\subsection{Reproducing the controlled comparisons}
+The companion \texttt{TabPFN-4\_experiments.zip} contains the input
+measurements, scripts and split-level scores. Run \texttt{tabpfn4\_audit.py}
+and \texttt{paired\_experiments.py} for the public-data analysis. Run
+\texttt{aggregate.py} and \texttt{length\_control.py} without arguments
+for the saved CPU results. The seeds were 20261215, 20261216 and 20261217.
+For the length sensitivity, subtract paired gains per dataset before
+averaging. Repeat after excluding Digits.
+
+The basic partitions used eight blocks of 16 or sixteen blocks of 32.
+Feature groups used recursive balanced splits with two power iterations.
+The two-block read at 512 rows scored 88.20\% with frozen dense weights
+and 87.34\% after refitting. Thus the ranking can depend on the readout.
+The numeric classification experiments provide no direct validation for
+regression, temporal shifts or million-row contexts.
+
+
+% The bibliography is inline so the .tex file is portable.
+\chapterpage{References\quad Architecture and systems}
+\renewcommand{\refname}{References and source notes}
+\phantomsection\pdfbookmark[1]{References and source notes}{bibliog}
+\begingroup
+\small
+\begin{thebibliography}{99}
+\raggedright
+\setlength{\itemsep}{10pt}
+\setlength{\parskip}{0pt}
+\setlength{\parsep}{0pt}
+
+\bibitem{preview}
+Prior Labs. \href{https://priorlabs.ai/technical-reports/tabpfn-4-preview}
+{\emph{TabPFN-4: The next step for predictive intelligence}}.
+19 November 2026. Interactive scaling chart, time--Elo panels, split
+regimes and evaluation notes. The analysis uses the per-size readings in the plot tooltips.
+
+\bibitem{release}
+Prior Labs. \href{https://priorlabs.ai/blog-posts/tabpfn-4}
+{\emph{Introducing TabPFN-4}}. 1 December 2026. Single-pass context limit,
+product features and intended 2027 open-weight release.
+
+\bibitem{v3}
+L. Grinsztajn et al. \href{https://arxiv.org/abs/2605.13986}
+{\emph{TabPFN-3: Technical Report}}. arXiv:2605.13986, 2026.
+See Figure 5, Section 2 and Appendix C. Also available as the
+\href{https://storage.googleapis.com/prior-labs-tabpfn-public/reports/TabPFN_3_model_report.pdf}
+{Prior Labs report}.
+
+\bibitem{v35}
+Prior Labs. \href{https://storage.googleapis.com/prior-labs-tabpfn-public/reports/tabpfn-v3.5-report.pdf}
+{\emph{TabPFN-3.5 model report}}. 2026. Sections 2.6 and 3.1--3.3
+cover latency, caching, head dimensions and preprocessing. Appendix C.2.3
+discusses group identifiers.
+
+\bibitem{refcode}
+Prior Labs. \href{https://github.com/PriorLabs/TabPFN/blob/main/src/tabpfn/architectures/tabpfn_v3_5.py}
+{\emph{TabPFN-3.5 reference implementation}}.
+The configuration gives a default depth of 24. A code default is a
+reference for the bound, not a measurement of the deployed model.
+
+\bibitem{gpu}
+NVIDIA. \href{https://www.nvidia.com/content/dam/en-zz/Solutions/design-visualization/quadro-product-literature/pdf/NVIDIA-RTX-Blackwell-PRO-GPU-Architecture-v1_1.pdf#page=47}
+{\emph{NVIDIA RTX Blackwell Professional GPU Architecture}}.
+Table 4. Dense tensor throughput, excluding the structured sparsity
+multiplier, for the reference Workstation GPU.
+
+\bibitem{flash}
+T. Dao et al. \href{https://arxiv.org/abs/2205.14135}
+{\emph{FlashAttention: Fast and Memory-Efficient Exact Attention with
+IO-Awareness}}. NeurIPS, 2022. Tiling and online normalization.
+
+\bibitem{fp8}
+J. M. K\"ubler, B. J\"ager, K. Fl\"oge, N. Hollmann and F. Hutter.
+\href{https://arxiv.org/abs/2609.13031}{\emph{Attention Quantization for
+Tabular Foundation Models}}. arXiv:2609.13031, 2026.
+FP8 attention kernel and separate end-to-end measurements for earlier models.
+
+\bibitem{fire}
+F. Koch et al. \href{https://arxiv.org/abs/2612.05628}
+{\emph{FirePFN: Fast In-Context Representation Encoding For Scaling
+Tabular PFNs}}. arXiv:2612.05628, 3 December 2026. Figure 2 and
+Section 4.1 describe the context backbone and the query read.
+
+\bibitem{cache}
+Prior Labs. \href{https://docs.priorlabs.ai/capabilities/kv-cache}
+{\emph{KV cache}} and
+\href{https://github.com/PriorLabs/tabpfn-client/blob/b910542b3c897e5af264a48f2f07c3c704bcd38e/src/tabpfn_client/estimator.py}
+{client implementation}. Managed cache limits, model identifiers and
+prediction timing interface. Limits can change with the service.
+
+\bibitem{set}
+J. Lee et al. \href{https://proceedings.mlr.press/v97/lee19d}
+{\emph{Set Transformer: A Framework for Attention-based Permutation-Invariant
+Neural Networks}}. ICML, 2019. The induced set attention block supplies
+the two-step communication pattern in equation~\eqref{eq:slots}.
+
+\bibitem{interview}
+F. Hutter. \href{https://www.singularitymoments.com/content/frank-hutter-on-machine-learning-street-talk-deep-learning-did-not-work-for-ta/}
+{\emph{Machine Learning Street Talk} interview transcript}, around
+1 h 06 min. Discussion of embedding-space locality as a possible direction.
+
+\bibitem{discussion}
+\href{https://news.ycombinator.com/item?id=50718880}
+{TabPFN-4 launch discussion}. Hacker News, December 2026.
+Informal account of why positional locality is a poor general assumption
+for tabular rows.
+
+\bibitem{routing}
+A. Roy et al. \href{https://aclanthology.org/2021.tacl-1.4/}
+{\emph{Efficient Content-Based Sparse Attention with Routing Transformers}}.
+Transactions of the Association for Computational Linguistics, 2021.
+
+\clearpage
+\gdef\partlabel{References\quad Experiments and data}
+\pdfbookmark[1]{Related models and evaluation sources}{bibliogtwo}
+\section*{Related models and evaluation sources}
+\setlength{\itemsep}{10pt}
+
+\bibitem{nsa}
+J. Yuan et al. \href{https://arxiv.org/abs/2502.11089}
+{\emph{Native Sparse Attention: Hardware-Aligned and Natively Trainable
+Sparse Attention}}. arXiv:2502.11089, 2025. Compression and selective access.
+
+\bibitem{yoco}
+Y. Sun et al. \href{https://arxiv.org/abs/2405.05254}
+{\emph{You Only Cache Once: Decoder-Decoder Architectures for Language Models}}.
+arXiv:2405.05254, 2024. Reusable memory across decoder layers.
+
+\bibitem{dsa}
+DeepSeek-AI. \href{https://arxiv.org/abs/2512.02556}
+{\emph{DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models}},
+Section 2.3, 2025. See also the
+\href{https://huggingface.co/deepseek-ai/DeepSeek-V3.2/blob/main/config.json}{indexer configuration}
+and \href{https://huggingface.co/deepseek-ai/DeepSeek-V3.2-Exp/blob/main/inference/model.py}
+{reference code}. Our example adapts the dimensions to a noncausal table.
+
+\bibitem{views}
+Prior Labs. \href{https://github.com/PriorLabs/autofit/blob/d094a513065a3b219e98dbd7d316558f3fc9e90b/plugins/autofit/src/autofit/core/guidance/tabpfn.md}
+{\emph{Autofit guidance for TabPFN}}. Hosted configuration and feature
+transformations. The single-estimator preview recipe is unspecified.
+
+\bibitem{rel}
+Prior Labs. \emph{RelArena}. Pinned
+\href{https://github.com/PriorLabs/relarena/blob/80788a220d846011a4e5e7f8e873673f4aea2b91/baseline_results/results.csv}
+{raw scores and timings} and
+\href{https://github.com/PriorLabs/relarena/blob/80788a220d846011a4e5e7f8e873673f4aea2b91/baseline_results/README.md}
+{comparison protocol}. Submissions dated 28 September and 1 December 2026.
+
+\bibitem{cover}
+Prior Labs. \href{https://docs.priorlabs.ai/cookbook/tabpfn_4_vs_baselines}
+{\emph{TabPFN-4 versus baselines}}. Covertype notebook, timing printouts
+and accuracy pivot.
+
+\bibitem{tables}
+J. Brownlee. \href{https://github.com/jbrownlee/Datasets}{Public dataset
+mirror} (ten tables). Scikit-learn.
+\href{https://scikit-learn.org/stable/datasets/toy_dataset.html}{Built-in datasets}
+(Iris, Wine, Digits and diagnostic breast cancer).
+
+\bibitem{crumb}
+J. Heredge, M. J. Villani, P. Deshpande, A. Seshadri and N. Kumar.
+\href{https://arxiv.org/abs/2606.11473}{\emph{CRUMB: Efficient Prior Fitted
+Network Inference via Distributionally Matched Context Batching}}.
+arXiv:2606.11473, 9 June 2026.
+
+\bibitem{readout}
+Prior Labs. \href{https://github.com/PriorLabs/TabPFN/pull/1482}
+{\emph{Add attention readout to TabPFNClassifier and TabPFNRegressor}},
+pull request 1482, and \href{https://github.com/PriorLabs/TabPFN/blob/main/CHANGELOG.md}
+{release notes}. Applies to local 3 and 3.5 models.
+
+\bibitem{kumo}
+J. Qu et al. \href{https://arxiv.org/abs/2611.23001}
+{\emph{NVIDIA Kumo Tabular: Pushing the Accuracy-Efficiency Frontier
+for Tabular Prediction}}. arXiv:2611.23001, 2026. Estimator sampling and
+training-length studies.
+
+\bibitem{tabicl}
+J. Qu et al. \href{https://arxiv.org/abs/2602.11139}
+{\emph{TabICLv2: A better, faster, scalable, and open tabular foundation model}}.
+arXiv:2602.11139, 2026. Figure 10 considers architecture and generator changes.
+
+\bibitem{splits}
+TabArena. \href{https://github.com/autogluon/tabarena/blob/main/packages/tabarena/src/tabarena/contexts/beyondarena/golden/splits.csv}
+{BeyondArena split counts},
+\href{https://github.com/TabArena/data-foundry/blob/main/datasets/beyond_iid/final_uuid_list.py}
+{dataset regime assignments} and
+\href{https://huggingface.co/spaces/TabArena/leaderboard/blob/main/website_texts.py}
+{size definitions}.
+
+\bibitem{groups}
+Prior Labs. \href{https://docs.priorlabs.ai/capabilities/grouped-data}
+{\emph{Grouped data}}. Group identifiers, task handling and summaries.
+
+\bibitem{sizes}
+RelBench. \href{https://openreview.net/pdf/027b56c5bac3d2ee927206fa517050fb7be26a0c.pdf#page=14}
+{Task sizes}, Table 3. Prior Labs.
+\href{https://github.com/PriorLabs/tabpfn-rel/blob/main/src/tabpfn_rel/context.py}
+{Relational context sampler}.
+
+\bibitem{tabarena}
+N. Erickson et al. \href{https://arxiv.org/abs/2506.16791}
+{\emph{TabArena: A Living Benchmark for Machine Learning on Tabular Data}},
+2025. See the \href{https://github.com/autogluon/tabarena/pull/767/files}
+{hosted TabPFN-4-Plus submission} for the separate BeyondArena evaluation.
+
+\bibitem{induced}
+S. Gobbi et al. \href{https://arxiv.org/abs/2611.32504}
+{\emph{InducedTFMs: A Family of Sub-Quadratic Tabular Foundation Models
+Using Induced Attention}}. arXiv:2611.32504, 2026. Table 3 and Appendix A.
+
+\bibitem{retrieve}
+N. Shaheen et al. \href{https://arxiv.org/abs/2608.17957}
+{\emph{Understanding the Surprising Generalization Properties of Tabular
+Foundation Models}}. arXiv:2608.17957, 2026.
+\end{thebibliography}
+\endgroup
+\end{document}
